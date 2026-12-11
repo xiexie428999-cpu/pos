@@ -430,6 +430,7 @@ async function checkout(pay, disc, recv) {
   closeModal(); render();
   toast(`บันทึกแล้ว${order.change ? ' · ทอน ' + fmt(order.change) : ''}`, 3000);
   if (CFG.print.mode !== 'off') printOrder(order, {bill: CFG.print.autoBill, stickers: CFG.print.stickers});
+  setTimeout(syncSheets, 1500);
 }
 
 /* ========== printing: draw on canvas -> 1-bit -> ESC/POS raster ========== */
@@ -925,7 +926,7 @@ function boPrint() {
     <button class="primary" data-act="saveprint" style="width:200px">บันทึก</button>`;
 }
 
-function boSettings() {
+async function boSettings() {
   return `<h3>โลโก้แต่ละร้าน (พิมพ์บนหัวใบเสร็จ)</h3>
     <p class="small">ใช้ไฟล์ PNG/JPG พื้นขาวหรือพื้นใส · เครื่องพิมพ์พิมพ์ขาวดำ ส่วนที่มีสีจะออกเป็นสีดำ · ดูผลได้ที่ เครื่องพิมพ์ › ดูตัวอย่าง</p>
     ${CFG.brands.map((b, i) => `<div class="listrow"><div class="t"><div class="row"><input id="b_name${i}" value="${esc(b.name)}"><input id="b_short${i}" value="${esc(b.short)}" style="flex:0 0 120px"><input id="b_color${i}" type="color" value="${b.color}" style="flex:0 0 60px;padding:2px"></div></div>
@@ -940,7 +941,7 @@ function boSettings() {
     <button class="primary" data-act="savesettings" style="margin-top:12px;width:200px">บันทึก</button>
     <h3>สำรองข้อมูล</h3>
     <div class="row" style="flex-wrap:wrap"><button data-act="exportcsv">ดาวน์โหลดยอดขาย (CSV)</button><button data-act="exportjson">สำรองทั้งหมด (JSON)</button><label style="margin:0" class="small">กู้คืนจากไฟล์สำรอง<input type="file" accept=".json" id="importjson" style="min-height:0;padding:4px"></label></div>
-    <p class="small">ขั้นถัดไป: ซิงก์ยอดขายขึ้น Google Sheets อัตโนมัติ</p>
+    ${await sheetsPanel()}
     <h3 style="color:var(--danger)">พื้นที่อันตราย</h3>
     <div class="row"><button data-act="resetmenu" style="color:var(--danger)">คืนค่าเมนูตัวอย่าง</button><button data-act="wipeorders" style="color:var(--danger)">ลบประวัติการขายทั้งหมด</button></div>`;
 }
@@ -957,6 +958,41 @@ async function download(name, text, type) {
   a.href = URL.createObjectURL(new Blob([text], {type}));
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
 }
+/* ========== Google Sheets sync (Apps Script web app) ========== */
+const SYNC = {busy: false, err: '', last: 0};
+const sheetRow = (o, l) => [o.id, o.day, timeStr(o.ts), o.channelName, o.pay, brandOf(l.brand).name, l.name, optText(l), l.qty, l.unit, l.unit * l.qty, o.disc, o.total, o.void ? 'ยกเลิก' : 'ปกติ'];
+async function syncSheets(manual) {
+  const cfg = CFG.sheets || {};
+  if (!cfg.url || SYNC.busy) return;
+  if (!navigator.onLine) { if (manual) SYNC.err = 'ไม่มีอินเทอร์เน็ต'; return; }
+  SYNC.busy = true; SYNC.err = '';
+  try {
+    const pend = (await DB.allOrders()).filter(o => !o.synced);
+    for (let i = 0; i < pend.length; i += 40) {
+      const batch = pend.slice(i, i + 40);
+      const r = await fetch(cfg.url, {method: 'POST', body: JSON.stringify({key: cfg.key || '', orders: batch.map(o => ({id: o.id, void: !!o.void, rows: o.lines.map(l => sheetRow(o, l))}))})});
+      let j; try { j = await r.json(); } catch (e) { throw new Error('ลิงก์สคริปต์ไม่ถูกต้อง'); }
+      if (!j.ok) throw new Error(j.error === 'key' ? 'รหัสไม่ตรงกับสคริปต์' : (j.error || 'ผิดพลาด'));
+      const fresh = await DB.allOrders();
+      for (const o of batch) { const f = fresh.find(x => x.id === o.id); if (f && !!f.void === !!o.void) { f.synced = true; await DB.putOrder(f); } }
+    }
+    SYNC.last = Date.now(); await DB.set('syncLast', SYNC.last);
+  } catch (e) { SYNC.err = e.message === 'Failed to fetch' ? 'เชื่อมต่อสคริปต์ไม่ได้' : String(e.message || e); }
+  finally { SYNC.busy = false; }
+}
+async function sheetsPanel() {
+  const cfg = CFG.sheets || {};
+  const pend = (await DB.allOrders()).filter(o => !o.synced).length;
+  if (!SYNC.last) SYNC.last = (await DB.get('syncLast')) || 0;
+  const st = !cfg.url ? 'ยังไม่ได้ตั้งค่า' : SYNC.err ? '⚠️ ' + esc(SYNC.err) : SYNC.last ? '✅ ซิงก์ล่าสุด ' + dateTimeStr(SYNC.last) : 'ยังไม่เคยซิงก์';
+  return `<h3>ซิงก์ยอดขายขึ้น Google Sheets</h3>
+    <p class="small">บิลใหม่และบิลที่ยกเลิกจะส่งขึ้นชีตเองเมื่อมีเน็ต (เน็ตหลุดจะส่งทีหลังให้)</p>
+    <label>ลิงก์ Apps Script (ลงท้าย /exec)</label><input id="gs_url" value="${esc(cfg.url || '')}" placeholder="https://script.google.com/macros/s/…/exec">
+    <label>รหัสซิงก์ (ต้องตรงกับในสคริปต์)</label><input id="gs_key" value="${esc(cfg.key || '')}" style="max-width:260px">
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="primary" data-act="savesheets">บันทึก</button><button data-act="syncnow"${cfg.url ? '' : ' disabled'}>ซิงก์ตอนนี้</button></div>
+    <p class="small">สถานะ: ${st} · รอส่ง ${pend} บิล</p>`;
+}
+
 async function exportCSV() {
   const os = await DB.allOrders();
   const rows = [['วันที่', 'เวลา', 'บิล', 'ช่องทาง', 'ชำระ', 'แบรนด์', 'เมนู', 'ตัวเลือก', 'จำนวน', 'ราคาต่อแก้ว', 'ยอดบรรทัด', 'ส่วนลดบิล', 'ยอดบิลสุทธิ', 'สถานะ']];
@@ -987,7 +1023,7 @@ document.addEventListener('click', async e => {
     case 'reprint': { const o = (await DB.allOrders()).find(x => x.id === id); return o && printOrder(o, {bill: true, stickers: await ask('พิมพ์สติ๊กเกอร์แปะแก้วซ้ำด้วยไหม?', 'พิมพ์ด้วย')}); }
     case 'void': {
       if (!await ask('ยกเลิกบิลนี้? (ยอดจะไม่ถูกนับ)', 'ยกเลิกบิล', true)) return;
-      const o = (await DB.allOrders()).find(x => x.id === id); o.void = true; o.synced = false; await DB.putOrder(o); return render();
+      const o = (await DB.allOrders()).find(x => x.id === id); o.void = true; o.synced = false; await DB.putOrder(o); syncSheets(); return render();
     }
     case 'editmenu': return editMenu(id);
     case 'moveitem': {
@@ -1017,6 +1053,11 @@ document.addEventListener('click', async e => {
       CFG.mixedLogoBrand = $('#s_mixed').value; CFG.pin = $('#s_pin').value.trim();
       await saveCfg(); toast('บันทึกแล้ว'); return render();
     }
+    case 'savesheets': {
+      CFG.sheets = {url: $('#gs_url').value.trim(), key: $('#gs_key').value.trim()};
+      await saveCfg(); toast('บันทึกแล้ว · กำลังซิงก์'); await syncSheets(true); return render();
+    }
+    case 'syncnow': toast('กำลังซิงก์…'); await syncSheets(true); toast(SYNC.err ? 'ซิงก์ไม่สำเร็จ: ' + SYNC.err : 'ซิงก์เรียบร้อย', 3000); return render();
     case 'exportcsv': return exportCSV();
     case 'exportjson': return download(`ghostpos-backup-${dayKey()}.json`, JSON.stringify({config: CFG, queue: Q, orders: await DB.allOrders()}), 'application/json');
     case 'resetmenu': if (await ask('คืนค่าเมนู ตัวเลือก และหมวด เป็นตัวอย่าง?', 'คืนค่า', true)) { const d = clone(DEFAULT_CFG); CFG.items = d.items; CFG.optionGroups = d.optionGroups; CFG.groups = d.groups; await saveCfg(); render(); } return;
@@ -1041,7 +1082,7 @@ document.addEventListener('change', async e => {
     } catch (err) { toast('ไฟล์ไม่ถูกต้อง'); }
   }
 });
-window.addEventListener('online', render);
+window.addEventListener('online', () => { render(); syncSheets(); });
 document.addEventListener('fullscreenchange', () => { if (S.view !== 'back') render(); });
 window.addEventListener('offline', render);
 
@@ -1067,6 +1108,7 @@ function migrate() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   render();
+  syncSheets(); setInterval(syncSheets, 3 * 60 * 1000);
 })();
 </script>
 </body>
