@@ -753,6 +753,34 @@ async function renderBack() {
 const rangeChips = () => `<div class="chips" style="margin-bottom:12px">${RANGES.map(([k, n]) => `<button data-act="range" data-id="${k}" class="${S.range === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 function tableOf(head, rows) { return `<table><tr>${head.map((h, i) => `<th class="${i ? 'n' : ''}">${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="small">ไม่มีข้อมูล</td></tr>`}</table>`; }
 
+const payKind = p => p === 'เงินสด' ? 'cash' : /โอน|พร้อมเพย์|promptpay|qr/i.test(p) ? 'transfer' : 'other';
+function closeReport(os, a, b) {
+  const nf = n => Math.round(n).toLocaleString('en-US');
+  const z = () => ({total: 0, cash: 0, transfer: 0, other: 0, bills: 0, cups: 0});
+  const per = {}; CFG.brands.forEach(br => per[br.id] = z()); const all = z();
+  os.forEach(o => {
+    const k = payKind(o.pay); all.total += o.total; all[k] += o.total; all.bills++; all.cups += o.cups;
+    Object.entries(o.byBrand || {}).forEach(([bid, v]) => {
+      const r = per[bid] || (per[bid] = z()); r.total += v; r[k] += v; r.bills++;
+      r.cups += o.lines.filter(l => l.brand === bid).reduce((s, l) => s + l.qty, 0);
+    });
+  });
+  const hasOther = all.other > 0.5;
+  const d1 = new Date(a), d2 = new Date(Math.min(b, Date.now()));
+  const df = d => d.toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: '2-digit'});
+  const label = (RANGES.find(r => r[0] === S.range) || ['', ''])[1] + ' · ' + (S.range === 'all' ? 'ทั้งหมด' : df(d1) === df(d2) ? df(d1) : df(d1) + ' – ' + df(d2));
+  const line = r => `ยอดขาย ${nf(r.total)} | เงินสด ${nf(r.cash)} | โอน ${nf(r.transfer)}${hasOther ? ` | อื่นๆ ${nf(r.other)}` : ''}`;
+  const names = CFG.brands.map(br => [br.name, per[br.id]]);
+  const text = [`สรุปยอด ${label}`, ...names.flatMap(([n, r]) => ['', `${n} (${r.cups} แก้ว)`, line(r)]), '', `รวม 2 ร้าน (${all.bills} บิล · ${all.cups} แก้ว)`, line(all)].join('\n');
+  const head = ['ร้าน', 'ยอดขาย', 'เงินสด', 'โอน', ...(hasOther ? ['อื่นๆ (บัตร/แอป)'] : []), 'แก้ว'];
+  const row = (n, r, bold) => { const c = [n, nf(r.total), nf(r.cash), nf(r.transfer), ...(hasOther ? [nf(r.other)] : []), r.cups]; return bold ? c.map(x => `<b>${esc(String(x))}</b>`) : c.map(x => esc(String(x))); };
+  return {label, text, head, rows: [...names.map(([n, r]) => row(n, r)), row('รวม', all, true)]};
+}
+async function shareReport() {
+  const t = S.reportText || '';
+  if (navigator.share) { try { await navigator.share({text: t}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  location.href = 'https://line.me/R/msg/text/?' + encodeURIComponent(t);
+}
 async function boStats() {
   const [a, b] = rangeBounds(S.range);
   const os = (await DB.orders(a, b)).filter(o => !o.void);
@@ -764,7 +792,13 @@ async function boStats() {
   const chans = by(o => [[o.channelName, [1, o.total]]]);
   const items = by(o => o.lines.map(l => [brandOf(l.brand).short + ' · ' + l.name, [l.qty, l.unit * l.qty]]));
   const hours = by(o => [[pad(new Date(o.ts).getHours(), 2) + ':00', [1, o.total]]]).sort((x, y) => x[0].localeCompare(y[0]));
+  const rep = closeReport(os, a, b);
+  S.reportText = rep.text;
   return `${rangeChips()}
+    <h3>สรุปยอดส่งตี๋ <span class="small">${esc(rep.label)}</span></h3>
+    ${tableOf(rep.head, rep.rows)}
+    <div class="row" style="margin:10px 0 4px;flex-wrap:wrap"><button class="primary" data-act="sharereport" style="flex:0 0 200px">ส่งสรุปยอด (LINE)</button><button data-act="copyreport" style="flex:0 0 160px">คัดลอกข้อความ</button></div>
+    <pre class="small" style="font-family:inherit;white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:10px;margin:6px 0 0">${esc(rep.text)}</pre>
     <div class="cards">
       <div class="card"><div>ยอดสุทธิ</div><div>${fmt(total)}</div></div>
       <div class="card"><div>จำนวนบิล</div><div>${os.length}</div></div>
@@ -1059,6 +1093,8 @@ document.addEventListener('click', async e => {
       await saveCfg(); toast('บันทึกแล้ว · กำลังซิงก์'); await syncSheets(true); return render();
     }
     case 'syncnow': toast('กำลังซิงก์…'); await syncSheets(true); toast(SYNC.err ? 'ซิงก์ไม่สำเร็จ: ' + SYNC.err : 'ซิงก์เรียบร้อย', 3000); return render();
+    case 'sharereport': return shareReport();
+    case 'copyreport': try { await navigator.clipboard.writeText(S.reportText || ''); toast('คัดลอกแล้ว วางในแชตได้เลย'); } catch (e) { toast('คัดลอกไม่ได้ ลองกดปุ่มส่งแทน'); } return;
     case 'exportcsv': return exportCSV();
     case 'exportjson': return download(`ghostpos-backup-${dayKey()}.json`, JSON.stringify({config: CFG, queue: Q, orders: await DB.allOrders()}), 'application/json');
     case 'resetmenu': if (await ask('คืนค่าเมนู ตัวเลือก และหมวด เป็นตัวอย่าง?', 'คืนค่า', true)) { const d = clone(DEFAULT_CFG); CFG.items = d.items; CFG.optionGroups = d.optionGroups; CFG.groups = d.groups; await saveCfg(); render(); } return;
