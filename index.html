@@ -622,7 +622,7 @@ function toEscpos(canvas, {cut = true, feed = 3} = {}) {
     }
     parts.push(buf);
   }
-  parts.push([0x1b, 0x64, feed]);
+  if (feed) parts.push([0x1b, 0x64, feed]);
   if (cut) parts.push([0x1d, 0x56, 0x42, 0]);
   const len = parts.reduce((s, p) => s + p.length, 0), all = new Uint8Array(len);
   let o = 0; parts.forEach(p => { all.set(p, o); o += p.length; });
@@ -671,14 +671,14 @@ function printOrder(o, {bill = true, stickers = true, forcePreview = false} = {}
   printQueue = printQueue.then(async () => {
     const jobs = [];
     if (bill) jobs.push({role: 'bill', canvas: await drawBill(o), cut: true});
-    if (stickers) (await drawStickers(o)).forEach(c => jobs.push({role: 'sticker', canvas: c, cut: false}));
+    if (stickers) (await drawStickers(o)).forEach(c => jobs.push({role: 'sticker', canvas: c, cut: CFG.print.stickerCut !== false, feed: 0}));
     if (!jobs.length) return;
     const mode = forcePreview ? 'preview' : CFG.print.mode;
     if (mode === 'preview') return showPreview(jobs);
     try {
-      if (mode === 'usb') { for (const j of jobs) await Printer.usb(j.role, toEscpos(j.canvas, {cut: j.cut, feed: j.cut ? 3 : 1})); }
+      if (mode === 'usb') { for (const j of jobs) await Printer.usb(j.role, toEscpos(j.canvas, {cut: j.cut, feed: j.feed ?? (j.cut ? 3 : 1)})); }
       else if (mode === 'rawbt') {
-        const all = jobs.map(j => toEscpos(j.canvas, {cut: j.cut, feed: j.cut ? 3 : 1}));
+        const all = jobs.map(j => toEscpos(j.canvas, {cut: j.cut, feed: j.feed ?? (j.cut ? 3 : 1)}));
         const len = all.reduce((s, a) => s + a.length, 0), buf = new Uint8Array(len); let k = 0; all.forEach(a => { buf.set(a, k); k += a.length; });
         Printer.rawbt(buf);
       }
@@ -921,6 +921,7 @@ function boPrint() {
     <h3>ตั้งค่าการพิมพ์</h3>
     <label><input type="checkbox" id="p_bill" style="width:auto;min-height:0" ${P.autoBill ? 'checked' : ''}> พิมพ์บิลอัตโนมัติเมื่อชำระเงิน</label>
     <label><input type="checkbox" id="p_stk" style="width:auto;min-height:0" ${P.stickers ? 'checked' : ''}> พิมพ์สติ๊กเกอร์แปะแก้วอัตโนมัติ (1 ใบต่อแก้ว)</label>
+    <label><input type="checkbox" id="p_cut" style="width:auto;min-height:0" ${P.stickerCut !== false ? 'checked' : ''}> ตัดสติ๊กเกอร์แยกทีละใบ (เครื่องพิมพ์มีใบมีดตัด)</label>
     <div class="row" style="max-width:520px"><div><label>ความยาวสติ๊กเกอร์ (มม.)</label><input id="p_mm" type="number" value="${P.stickerMm}"></div><div><label>ความกว้างบิล (จุด)</label><input id="p_bd" type="number" value="${P.billDots}"></div><div><label>ความกว้างสติ๊กเกอร์ (จุด)</label><input id="p_sd" type="number" value="${P.stickerDots}"></div></div>
     <p class="small">80mm = 576 จุด · 58mm = 384 จุด</p>
     <button class="primary" data-act="saveprint" style="width:200px">บันทึก</button>`;
@@ -1044,7 +1045,7 @@ document.addEventListener('click', async e => {
     case 'demoprev': return printOrder(demoOrder(), {bill: true, stickers: true, forcePreview: true});
     case 'testprint': return printOrder(demoOrder(), {bill: id === 'bill', stickers: id === 'sticker'});
     case 'saveprint': {
-      Object.assign(CFG.print, {autoBill: $('#p_bill').checked, stickers: $('#p_stk').checked, stickerMm: +$('#p_mm').value || 40, billDots: +$('#p_bd').value || 576, stickerDots: +$('#p_sd').value || 384});
+      Object.assign(CFG.print, {autoBill: $('#p_bill').checked, stickers: $('#p_stk').checked, stickerCut: $('#p_cut').checked, stickerMm: +$('#p_mm').value || 40, billDots: +$('#p_bd').value || 576, stickerDots: +$('#p_sd').value || 384});
       await saveCfg(); return toast('บันทึกแล้ว');
     }
     case 'savesettings': {
