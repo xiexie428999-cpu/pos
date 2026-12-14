@@ -875,7 +875,7 @@ function editMenu(id) {
 
 function boOptions() {
   return `<div class="row" style="margin-bottom:10px"><div class="warn">กลุ่มตัวเลือก เช่น ความหวาน ท็อปปิ้ง — กำหนดได้ว่าใช้กับร้านไหน แล้วเลือกใช้กับแต่ละเมนูที่หน้าเมนู</div><button class="primary" data-act="editog" data-id="" style="flex:0 0 160px">+ เพิ่มกลุ่ม</button></div>
-  ${CFG.optionGroups.map(g => `<div class="listrow"><div class="t"><b>${esc(g.name)}</b>${CFG.brands.filter(b => ogFor(g, b.id)).map(b => `<span class="tag" style="--c:${b.color}">${esc(b.short)}</span>`).join('')} <span class="small">${g.multi ? 'เลือกได้หลายอัน' : 'เลือกได้ 1'}${g.required ? ' · บังคับเลือก' : ''}</span><div class="small">${g.choices.map((c, i) => esc(c.n) + (c.p || c.pd != null ? ` (${c.p > 0 ? '+' : ''}${c.p}${c.pd != null ? ' / เดลิ ' + c.pd : ''})` : '') + ((g.def || []).includes(i) ? ' ★' : '')).join(' · ')}</div></div><button data-act="editog" data-id="${g.id}">แก้ไข</button></div>`).join('')}
+  ${CFG.optionGroups.map(g => `<div class="listrow"><div class="t"><b>${esc(g.name)}</b>${CFG.brands.filter(b => ogFor(g, b.id)).map(b => `<span class="tag" style="--c:${b.color}">${esc(b.short)}</span>`).join('')} <span class="small">${g.multi ? 'เลือกได้หลายอัน' : 'เลือกได้ 1'}${g.required ? ' · บังคับเลือก' : ''} · ${(n => n ? `ใช้กับ ${n} เมนู` : '<b style="color:var(--danger)">ยังไม่ได้ใช้กับเมนูไหน</b>')(CFG.items.filter(i => i.opts.includes(g.id)).length)}</span><div class="small">${g.choices.map((c, i) => esc(c.n) + (c.p || c.pd != null ? ` (${c.p > 0 ? '+' : ''}${c.p}${c.pd != null ? ' / เดลิ ' + c.pd : ''})` : '') + ((g.def || []).includes(i) ? ' ★' : '')).join(' · ')}</div></div><button data-act="editog" data-id="${g.id}">แก้ไข</button></div>`).join('')}
   <p class="small">★ = ค่าเริ่มต้นที่เลือกไว้ให้อัตโนมัติ</p>`;
 }
 function editOG(id) {
@@ -883,8 +883,14 @@ function editOG(id) {
   if (!g.brands || !g.brands.length) g.brands = CFG.brands.map(b => b.id);
   const txt = g.choices.map((c, i) => `${c.n}${c.p || c.pd != null ? '=' + c.p + (c.pd != null ? '/' + c.pd : '') : ''}${(g.def || []).includes(i) ? ' *' : ''}`).join('\n');
   const brandBtns = () => CFG.brands.map(b => `<button data-ob="${b.id}" class="${g.brands.includes(b.id) ? 'on' : ''}" style="--c:${b.color};min-width:120px">${esc(b.short)}</button>`).join('');
+  // which menu categories use this group: key "brand|category"
+  const cats = new Set();
+  CFG.items.forEach(i => { if (i.opts.includes(g.id)) cats.add(i.brand + '|' + i.group); });
+  if (!id) CFG.brands.forEach(b => g.brands.includes(b.id) && (CFG.groups[b.id] || []).forEach(c => cats.add(b.id + '|' + c)));
+  const catBtns = () => CFG.brands.filter(b => g.brands.includes(b.id)).map(b => `<div class="small" style="margin:6px 0 2px;color:${b.color}"><b>${esc(b.short)}</b> <a href="#" data-ca="${b.id}" style="margin-left:8px">เลือกทั้งหมด</a> <a href="#" data-cn="${b.id}" style="margin-left:6px">ไม่เลือก</a></div><div class="chips" style="flex-wrap:wrap">${(CFG.groups[b.id] || []).map(c => `<button data-oc="${esc(b.id + '|' + c)}" class="${cats.has(b.id + '|' + c) ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>`).join('');
   const m = modal(`<h2>${id ? 'แก้ไขกลุ่มตัวเลือก' : 'เพิ่มกลุ่มตัวเลือก'}</h2>
     <label style="margin-top:0">ใช้กับร้าน (เลือกได้ทั้งสองร้าน)</label><div id="g_br" style="display:flex;gap:8px">${brandBtns()}</div>
+    <label>ขึ้นในหมวดเมนูไหนบ้าง (กดเลือกหมวด)</label><div id="g_cat">${catBtns()}</div>
     <div class="row"><div><label>ชื่อกลุ่ม (แสดงในหน้าขาย)</label><input id="g_name" value="${esc(g.name)}"></div><div><label>คำนำหน้าบนบิล/สติ๊กเกอร์ เช่น "หวาน "</label><input id="g_pre" value="${esc(g.pre || '')}"></div></div>
     <div class="row"><label><input type="checkbox" id="g_multi" style="width:auto;min-height:0" ${g.multi ? 'checked' : ''}> เลือกได้หลายอัน</label><label><input type="checkbox" id="g_req" style="width:auto;min-height:0" ${g.required ? 'checked' : ''}> บังคับเลือก</label></div>
     <label>ตัวเลือก บรรทัดละ 1 อัน · ราคาเพิ่มใส่ =ราคา · ราคาเดลิเวอรี่ต่างกันใส่ =หน้าร้าน/เดลิ เช่น +ช็อต=15/20 · ใส่ * ท้ายบรรทัดให้เลือกไว้ก่อน</label>
@@ -892,7 +898,11 @@ function editOG(id) {
     <div class="row">${id ? '<button data-x="del" style="flex:0 0 100px;color:var(--danger)">ลบ</button>' : ''}<button data-x="cancel">ยกเลิก</button><button class="primary" data-x="save">บันทึก</button></div>`,
   async e => {
     const ob = e.target.closest('button[data-ob]');
-    if (ob) { const k = g.brands.indexOf(ob.dataset.ob); k >= 0 ? g.brands.splice(k, 1) : g.brands.push(ob.dataset.ob); $('#g_br').innerHTML = brandBtns(); return; }
+    if (ob) { const k = g.brands.indexOf(ob.dataset.ob); k >= 0 ? g.brands.splice(k, 1) : g.brands.push(ob.dataset.ob); $('#g_br').innerHTML = brandBtns(); $('#g_cat').innerHTML = catBtns(); return; }
+    const oc = e.target.closest('button[data-oc]');
+    if (oc) { const k = oc.dataset.oc; cats.has(k) ? cats.delete(k) : cats.add(k); $('#g_cat').innerHTML = catBtns(); return; }
+    const ca = e.target.closest('a[data-ca],a[data-cn]');
+    if (ca) { e.preventDefault(); const b = ca.dataset.ca || ca.dataset.cn; (CFG.groups[b] || []).forEach(c => ca.dataset.ca ? cats.add(b + '|' + c) : cats.delete(b + '|' + c)); $('#g_cat').innerHTML = catBtns(); return; }
     const t = e.target.closest('button[data-x]'); if (!t) return;
     if (t.dataset.x === 'cancel') return closeModal();
     if (t.dataset.x === 'del') {
@@ -916,7 +926,13 @@ function editOG(id) {
       if (!g.multi) g.def = g.def.slice(0, 1);
       const k = CFG.optionGroups.findIndex(x => x.id === g.id);
       k >= 0 ? CFG.optionGroups[k] = g : CFG.optionGroups.push(g);
-      CFG.items.forEach(i => { if (!ogFor(g, i.brand)) i.opts = i.opts.filter(o => o !== g.id); });
+      CFG.items.forEach(i => {
+        const on = ogFor(g, i.brand) && cats.has(i.brand + '|' + i.group);
+        if (on && !i.opts.includes(g.id)) i.opts.push(g.id);
+        if (!on) i.opts = i.opts.filter(o => o !== g.id);
+      });
+      const n = CFG.items.filter(i => i.opts.includes(g.id)).length;
+      toast(n ? `บันทึกแล้ว · ขึ้นใน ${n} เมนู` : 'บันทึกแล้ว · ยังไม่ได้เลือกหมวดเมนู จะยังไม่ขึ้นหน้าขาย', 3500);
     }
     await saveCfg(); closeModal(); render();
   });
