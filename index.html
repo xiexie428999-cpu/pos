@@ -259,6 +259,7 @@ function render() {
     <div style="flex:1"></div>
     ${idbOK ? '' : '<span class="pill" style="background:#FDE7E7;color:var(--danger)">โหมดทดลอง: ข้อมูลไม่ถูกเก็บถาวร</span>'}
     <span class="pill" style="background:${navigator.onLine ? '#E6F2EA;color:#1F6B45' : '#FFF3E0;color:#8A4B00'}">${navigator.onLine ? 'ออนไลน์' : 'ออฟไลน์'}</span>
+    ${SHIFT ? `<button class="ghostbtn" data-act="closeshift" style="font-size:14px${dayKey(new Date(SHIFT.openTs)) !== dayKey() ? ';color:var(--danger);border-color:var(--danger)' : ''}">${dayKey(new Date(SHIFT.openTs)) !== dayKey() ? '⚠️ กะเมื่อวานยังไม่ปิด · ' : '🟢 ' + esc(SHIFT.openBy) + ' · '}ปิดกะ</button>` : `<button class="ghostbtn" data-act="openshift" style="font-size:14px;color:var(--danger);border-color:var(--danger)">เปิดกะ</button>`}
     <button class="ghostbtn" data-act="fs" aria-label="เต็มจอ" style="font-size:18px;padding:0 12px">${document.fullscreenElement ? '⤡' : '⛶'}</button>
     <button class="ghostbtn" data-act="back" aria-label="หลังร้าน" style="font-size:15px">⚙︎ หลังร้าน</button>
   </header>
@@ -419,7 +420,7 @@ function openPay() {
 async function checkout(pay, disc, recv) {
   const t = cartTotals(S.cart, disc);
   const order = {
-    id: uid(), ts: Date.now(), day: dayKey(), channel: S.channel, channelName: chanOf(S.channel).name, deli: isDeli(),
+    id: uid(), ts: Date.now(), day: dayKey(), shiftId: SHIFT ? SHIFT.id : '', channel: S.channel, channelName: chanOf(S.channel).name, deli: isDeli(),
     lines: S.cart.map(l => ({...l, unit: linePrice(l)})),
     sub: t.sub, discName: disc ? disc.name : '', disc: t.disc, total: t.total, byBrand: t.net, cups: t.cups,
     pay, recv: pay === 'เงินสด' ? (recv || t.total) : 0, change: pay === 'เงินสด' && recv ? recv - t.total : 0,
@@ -734,7 +735,7 @@ function rangeBounds(r) {
   return [0, now];
 }
 const RANGES = [['today', 'วันนี้'], ['yesterday', 'เมื่อวาน'], ['7d', '7 วัน'], ['month', 'เดือนนี้'], ['lastmonth', 'เดือนก่อน'], ['all', 'ทั้งหมด']];
-const TABS = [['stats', 'สรุปยอด'], ['bills', 'ประวัติบิล'], ['menu', 'เมนู'], ['options', 'ตัวเลือก/ท็อปปิ้ง'], ['sales', 'ช่องทาง/ชำระ/ส่วนลด'], ['print', 'เครื่องพิมพ์'], ['settings', 'ร้าน/โลโก้/สำรอง']];
+const TABS = [['stats', 'สรุปยอด'], ['shifts', 'ปิดกะ/ลิ้นชัก'], ['bills', 'ประวัติบิล'], ['menu', 'เมนู'], ['options', 'ตัวเลือก/ท็อปปิ้ง'], ['sales', 'ช่องทาง/ชำระ/ส่วนลด'], ['print', 'เครื่องพิมพ์'], ['settings', 'ร้าน/โลโก้/สำรอง']];
 
 async function renderBack() {
   if (CFG.pin && !S.boUnlocked) {
@@ -747,14 +748,14 @@ async function renderBack() {
   <header><button data-act="pos" style="font-weight:700">← กลับหน้าขาย</button><b style="font-size:18px;margin-left:6px">หลังร้าน</b><div style="flex:1"></div><span class="small">${esc(CFG.shop.name)}</span></header>
   <div class="bo"><nav>${TABS.map(([k, n]) => `<button data-act="botab" data-id="${k}" class="${S.boTab === k ? 'on' : ''}">${n}</button>`).join('')}</nav><section id="bos"></section></div>`;
   const sec = $('#bos');
-  const fn = {stats: boStats, bills: boBills, menu: boMenu, options: boOptions, sales: boSales, print: boPrint, settings: boSettings}[S.boTab];
+  const fn = {stats: boStats, shifts: boShifts, bills: boBills, menu: boMenu, options: boOptions, sales: boSales, print: boPrint, settings: boSettings}[S.boTab];
   sec.innerHTML = await fn();
 }
 const rangeChips = () => `<div class="chips" style="margin-bottom:12px">${RANGES.map(([k, n]) => `<button data-act="range" data-id="${k}" class="${S.range === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 function tableOf(head, rows) { return `<table><tr>${head.map((h, i) => `<th class="${i ? 'n' : ''}">${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="small">ไม่มีข้อมูล</td></tr>`}</table>`; }
 
 const payKind = p => p === 'เงินสด' ? 'cash' : /โอน|พร้อมเพย์|promptpay|qr/i.test(p) ? 'transfer' : 'other';
-function closeReport(os, a, b) {
+function closeReport(os, a, b, labelOverride) {
   const nf = n => Math.round(n).toLocaleString('en-US');
   const z = () => ({total: 0, cash: 0, transfer: 0, other: 0, bills: 0, cups: 0});
   const per = {}; CFG.brands.forEach(br => per[br.id] = z()); const all = z();
@@ -768,13 +769,13 @@ function closeReport(os, a, b) {
   const hasOther = all.other > 0.5;
   const d1 = new Date(a), d2 = new Date(Math.min(b, Date.now()));
   const df = d => d.toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: '2-digit'});
-  const label = (RANGES.find(r => r[0] === S.range) || ['', ''])[1] + ' · ' + (S.range === 'all' ? 'ทั้งหมด' : df(d1) === df(d2) ? df(d1) : df(d1) + ' – ' + df(d2));
+  const label = labelOverride || (RANGES.find(r => r[0] === S.range) || ['', ''])[1] + ' · ' + (S.range === 'all' ? 'ทั้งหมด' : df(d1) === df(d2) ? df(d1) : df(d1) + ' – ' + df(d2));
   const line = r => `ยอดขาย ${nf(r.total)} | เงินสด ${nf(r.cash)} | โอน ${nf(r.transfer)}${hasOther ? ` | อื่นๆ ${nf(r.other)}` : ''}`;
   const names = CFG.brands.map(br => [br.name, per[br.id]]);
   const text = [`สรุปยอด ${label}`, ...names.flatMap(([n, r]) => ['', `${n} (${r.cups} แก้ว)`, line(r)]), '', `รวม 2 ร้าน (${all.bills} บิล · ${all.cups} แก้ว)`, line(all)].join('\n');
   const head = ['ร้าน', 'ยอดขาย', 'เงินสด', 'โอน', ...(hasOther ? ['อื่นๆ (บัตร/แอป)'] : []), 'แก้ว'];
   const row = (n, r, bold) => { const c = [n, nf(r.total), nf(r.cash), nf(r.transfer), ...(hasOther ? [nf(r.other)] : []), r.cups]; return bold ? c.map(x => `<b>${esc(String(x))}</b>`) : c.map(x => esc(String(x))); };
-  return {label, text, head, rows: [...names.map(([n, r]) => row(n, r)), row('รวม', all, true)]};
+  return {label, text, head, rows: [...names.map(([n, r]) => row(n, r)), row('รวม', all, true)], names, all, hasOther};
 }
 async function shareReport() {
   const t = S.reportText || '';
@@ -1027,6 +1028,15 @@ async function syncSheets(manual) {
       const fresh = await DB.allOrders();
       for (const o of batch) { const f = fresh.find(x => x.id === o.id); if (f && !!f.void === !!o.void) { f.synced = true; await DB.putOrder(f); } }
     }
+    const ps = ((await DB.get('shifts')) || []).filter(h => !h.synced);
+    if (ps.length) {
+      const head = ['รหัสกะ', 'วันที่', 'เปิด', 'ปิด', 'คนเปิด', 'คนปิด', 'บิล', 'แก้ว', 'ยอดขายรวม', 'เงินสด', 'โอน', 'อื่นๆ', ...CFG.brands.map(b => 'ยอด ' + b.name), 'เงินทอนตั้งต้น', 'เงินสดควรมี', 'นับได้', 'ขาด(-)/เกิน(+)', 'นำส่ง', 'เหลือทอน', 'หมายเหตุ'];
+      const row = h => [h.id, dayKey(new Date(h.openTs)), tm(h.openTs), tm(h.closeTs), h.openBy, h.closeBy, h.sum.all.bills, h.sum.all.cups, h.sum.all.total, h.sum.all.cash, h.sum.all.transfer, h.sum.all.other, ...CFG.brands.map(b => ((h.sum.names.find(([n]) => n === b.name) || [0, {total: 0}])[1]).total), h.openCash, h.expected, h.counted, Math.round((h.counted - h.expected) * 100) / 100, h.takeOut, h.keep, h.note || ''];
+      const r = await fetch(cfg.url, {method: 'POST', body: JSON.stringify({key: cfg.key || '', orders: [], shiftHead: head, shifts: ps.map(h => ({id: h.id, row: row(h)}))})});
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error === 'key' ? 'รหัสไม่ตรงกับสคริปต์' : (j.error || 'ผิดพลาด'));
+      if (j.s === ps.length) { const all = (await DB.get('shifts')) || []; all.forEach(h => { if (ps.some(x => x.id === h.id)) h.synced = true; }); await DB.set('shifts', all); }
+    }
     SYNC.last = Date.now(); await DB.set('syncLast', SYNC.last);
   } catch (e) { SYNC.err = e.message === 'Failed to fetch' ? 'เชื่อมต่อสคริปต์ไม่ได้' : String(e.message || e); }
   finally { SYNC.busy = false; }
@@ -1064,7 +1074,11 @@ document.addEventListener('click', async e => {
     case 'qty': { const l = S.cart[+t.dataset.i]; l.qty += +t.dataset.d; if (l.qty < 1) S.cart.splice(+t.dataset.i, 1); return render(); }
     case 'clear': if (await ask('ล้างบิลนี้?', 'ล้างบิล', true)) { S.cart = []; render(); } return;
     case 'channel': return openChannel();
-    case 'pay': return openPay();
+    case 'pay': if (!SHIFT && !(await openShift())) return; return openPay();
+    case 'openshift': return openShift();
+    case 'closeshift': return closeShift();
+    case 'shiftprint': { const h = ((await DB.get('shifts')) || [])[+id]; if (h) { if (CFG.print.mode === 'preview') showPreview([{role: 'bill', canvas: await drawShift(h)}]); else { printShift(h); toast('กำลังพิมพ์'); } } return; }
+    case 'shiftshare': { const h = ((await DB.get('shifts')) || [])[+id]; if (h) { S.reportText = shiftText(h); return shareReport(); } return; }
     case 'back': S.view = 'back'; return render();
     case 'fs': try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen({navigationUI: 'hide'}); } catch (err) { toast('เปิดเต็มจอในหน้านี้ไม่ได้ — เปิดไฟล์ด้วย Chrome โดยตรง'); } return render();
     case 'pos': S.view = 'pos'; S.boUnlocked = false; return render();
@@ -1139,6 +1153,148 @@ window.addEventListener('online', () => { render(); syncSheets(); });
 document.addEventListener('fullscreenchange', () => { if (S.view !== 'back') render(); });
 window.addEventListener('offline', render);
 
+/* ========== shifts: เปิด/ปิดกะ + นับเงินลิ้นชัก ========== */
+const DENOMS = [1000, 500, 100, 50, 20, 10, 5, 2, 1];
+let SHIFT = null;
+const nf0 = n => Math.round(n).toLocaleString('en-US');
+const tm = ts => new Date(ts).toLocaleTimeString('th-TH', {hour: '2-digit', minute: '2-digit'});
+const dth = ts => new Date(ts).toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: '2-digit'});
+function countUI(id, val) {
+  return `<div class="cnt" id="${id}">
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${DENOMS.map(d => `<label style="margin:0;display:flex;align-items:center;gap:6px;font-size:14px"><span style="flex:0 0 46px;text-align:right">${d >= 20 ? d : d + '฿'}</span>×<input type="number" inputmode="numeric" min="0" data-d="${d}" style="min-height:38px;padding:4px 8px"></label>`).join('')}</div>
+    <label>รวม (กดนับแบงก์ด้านบน หรือพิมพ์ยอดรวมเองก็ได้)</label><input type="number" inputmode="decimal" class="cnt-total" value="${val ?? ''}" style="font-size:22px;font-weight:700">
+  </div>`;
+}
+function bindCount(root, onChange) {
+  root.querySelectorAll('.cnt').forEach(c => {
+    const tot = c.querySelector('.cnt-total');
+    c.querySelectorAll('input[data-d]').forEach(inp => inp.addEventListener('input', () => {
+      tot.value = [...c.querySelectorAll('input[data-d]')].reduce((s, x) => s + (+x.value || 0) * +x.dataset.d, 0); onChange && onChange();
+    }));
+    tot.addEventListener('input', () => onChange && onChange());
+  });
+}
+const countVal = (root, id) => +(root.querySelector('#' + id + ' .cnt-total').value) || 0;
+
+function openShift() {
+  return new Promise(async res => {
+    const hist = (await DB.get('shifts')) || [];
+    const last = hist[0];
+    const m = modal(`<h2>เปิดกะ <span class="small">${dth(Date.now())} · ${tm(Date.now())}</span></h2>
+      <label style="margin-top:0">ชื่อคนเปิดกะ</label><input id="sh_name" value="${esc(last ? last.closeBy || last.openBy : '')}" placeholder="เช่น น้องเอ">
+      <label>เงินทอนตั้งต้นในลิ้นชัก${last ? ` <span class="small">(กะก่อนเหลือไว้ ${nf0(last.keep)} บาท)</span>` : ''}</label>
+      ${countUI('sh_open', last ? last.keep : '')}
+      <div class="row" style="margin-top:12px"><button data-x="cancel">ยกเลิก</button><button class="primary" data-x="ok">เปิดกะ</button></div>`,
+    async e => {
+      const t = e.target.closest('button[data-x]'); if (!t) return;
+      if (t.dataset.x === 'cancel') { closeModal(); return res(false); }
+      const name = $('#sh_name').value.trim();
+      if (!name) return toast('ใส่ชื่อคนเปิดกะ');
+      SHIFT = {id: uid(), openTs: Date.now(), openBy: name, openCash: countVal(m, 'sh_open')};
+      await DB.set('shift', SHIFT); closeModal(); toast('เปิดกะแล้ว · เงินทอน ' + nf0(SHIFT.openCash)); render(); res(true);
+    });
+    bindCount(m);
+  });
+}
+
+function shiftCalc(sh, os) {
+  const rep = closeReport(os, 0, 0, `${dth(sh.openTs)} ${tm(sh.openTs)}–${tm(sh.closeTs || Date.now())}`);
+  const expected = sh.openCash + rep.all.cash;
+  return {rep, expected};
+}
+function shiftText(sh) {
+  const r = sh.sum, line = x => `ยอดขาย ${nf0(x.total)} | เงินสด ${nf0(x.cash)} | โอน ${nf0(x.transfer)}${r.hasOther ? ` | อื่นๆ ${nf0(x.other)}` : ''}`;
+  const diff = sh.counted - sh.expected;
+  return [`ปิดกะ ${dth(sh.openTs)}`, `เปิด ${tm(sh.openTs)} (${sh.openBy}) – ปิด ${tm(sh.closeTs)} (${sh.closeBy})`,
+    ...r.names.flatMap(([n, x]) => ['', `${n} (${x.cups} แก้ว)`, line(x)]),
+    '', `รวม 2 ร้าน (${r.all.bills} บิล · ${r.all.cups} แก้ว)`, line(r.all),
+    '', 'ลิ้นชักเงินสด', `เงินทอนตั้งต้น ${nf0(sh.openCash)}`, `+ ขายเงินสด ${nf0(r.all.cash)}`, `= ควรมี ${nf0(sh.expected)}`,
+    `นับได้ ${nf0(sh.counted)} (${Math.abs(diff) < 0.5 ? 'ตรง ✅' : diff > 0 ? 'เกิน ' + nf0(diff) : 'ขาด ' + nf0(-diff) + ' ⚠️'})`,
+    `นำส่ง ${nf0(sh.takeOut)} · เหลือทอนกะหน้า ${nf0(sh.keep)}`, ...(sh.note ? ['หมายเหตุ: ' + sh.note] : [])].join('\n');
+}
+
+async function closeShift() {
+  if (!SHIFT) return toast('ยังไม่ได้เปิดกะ');
+  const sh = clone(SHIFT);
+  const os = (await DB.orders(sh.openTs, Date.now())).filter(o => !o.void);
+  const {rep, expected} = shiftCalc(sh, os);
+  const m = modal(`<h2>ปิดกะ <span class="small">${esc(rep.label)} · เปิดโดย ${esc(sh.openBy)}</span></h2>
+    ${tableOf(rep.head, rep.rows)}
+    <h3 style="margin:14px 0 6px">นับเงินในลิ้นชัก</h3>
+    <div class="row" style="font-size:15px;gap:16px;flex-wrap:wrap"><span>เงินทอนตั้งต้น <b>${nf0(sh.openCash)}</b></span><span>+ ขายเงินสด <b>${nf0(rep.all.cash)}</b></span><span>= ควรมีในลิ้นชัก <b style="font-size:19px">${nf0(expected)}</b></span></div>
+    ${countUI('sh_close', '')}
+    <div id="sh_diff" class="warn" style="margin-top:8px">นับเงินแล้วใส่ยอดรวม</div>
+    <div class="row"><div><label>เหลือไว้เป็นเงินทอนกะหน้า</label><input type="number" inputmode="decimal" id="sh_keep" value="${sh.openCash}"></div><div><label>นำส่ง (เอาออกจากลิ้นชัก)</label><input id="sh_take" readonly style="background:var(--soft);font-weight:700"></div></div>
+    <div class="row"><div><label>ชื่อคนปิดกะ</label><input id="sh_by" value="${esc(sh.openBy)}"></div><div><label>หมายเหตุ (ถ้ามี)</label><input id="sh_note" placeholder="เช่น จ่ายค่าน้ำแข็ง 60"></div></div>
+    <div class="row" style="margin-top:12px"><button data-x="cancel">ยกเลิก</button><button class="primary" data-x="ok">ปิดกะ + พิมพ์สรุป</button></div>`,
+  async e => {
+    const t = e.target.closest('button[data-x]'); if (!t) return;
+    if (t.dataset.x === 'cancel') return closeModal();
+    const counted = countVal(m, 'sh_close');
+    if (!$('#sh_close .cnt-total').value) return toast('นับเงินในลิ้นชักก่อน');
+    if (!$('#sh_by').value.trim()) return toast('ใส่ชื่อคนปิดกะ');
+    const keep = Math.min(+$('#sh_keep').value || 0, counted);
+    Object.assign(sh, {closeTs: Date.now(), closeBy: $('#sh_by').value.trim(), note: $('#sh_note').value.trim(), expected, counted, keep, takeOut: counted - keep, synced: false,
+      sum: {names: rep.names, all: rep.all, hasOther: rep.hasOther}, bills: os.length});
+    const hist = (await DB.get('shifts')) || [];
+    hist.unshift(sh); await DB.set('shifts', hist.slice(0, 500));
+    SHIFT = null; await DB.set('shift', null);
+    closeModal(); render();
+    printShift(sh); syncSheets();
+    shiftDone(sh);
+  });
+  const upd = () => {
+    const c = countVal(m, 'sh_close'), d = c - expected, has = $('#sh_close .cnt-total').value !== '';
+    const keep = Math.min(+$('#sh_keep').value || 0, c);
+    $('#sh_take').value = has ? nf0(c - keep) : '';
+    const el = $('#sh_diff');
+    el.textContent = !has ? 'นับเงินแล้วใส่ยอดรวม' : Math.abs(d) < 0.5 ? '✅ เงินตรง' : d > 0 ? `เงินเกิน ${nf0(d)} บาท` : `⚠️ เงินขาด ${nf0(-d)} บาท`;
+    el.style.background = !has || Math.abs(d) < 0.5 ? '' : d > 0 ? '#FFF3E0' : '#FDE7E7';
+  };
+  bindCount(m, upd); $('#sh_keep').addEventListener('input', upd);
+}
+function shiftDone(sh) {
+  S.reportText = shiftText(sh);
+  modal(`<h2>ปิดกะเรียบร้อย</h2><pre class="small" style="font-family:inherit;white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:10px;max-height:50vh;overflow:auto">${esc(S.reportText)}</pre>
+    <div class="row"><button data-x="close">ปิด</button><button data-act="copyreport">คัดลอก</button><button class="primary" data-act="sharereport">ส่งให้ตี๋ (LINE)</button></div>`,
+  e => { if (e.target.closest('button[data-x]')) closeModal(); });
+}
+async function drawShift(sh) {
+  await fontsReady();
+  const p = new Paper(CFG.print.billDots, 4000, 18), r = sh.sum;
+  p.space(6); p.text('สรุปปิดกะ', {sz: 38, bold: true, align: 'center', lh: 1.3});
+  p.text(CFG.shop.name, {sz: 22, align: 'center', lh: 1.4});
+  p.rule('solid', 10);
+  p.row('วันที่', dth(sh.openTs), {sz: 22}); p.row('เปิดกะ', `${tm(sh.openTs)} · ${sh.openBy}`, {sz: 22}); p.row('ปิดกะ', `${tm(sh.closeTs)} · ${sh.closeBy}`, {sz: 22});
+  const blk = (n, x) => { p.space(6); p.text(`${n} (${x.cups} แก้ว)`, {sz: 24, bold: true, lh: 1.4}); p.row('ยอดขาย', num(x.total), {sz: 22}); p.row('เงินสด', num(x.cash), {sz: 22}); p.row('โอน', num(x.transfer), {sz: 22}); if (r.hasOther) p.row('อื่นๆ (บัตร/แอป)', num(x.other), {sz: 22}); };
+  p.rule('dash', 8); r.names.forEach(([n, x]) => blk(n, x));
+  p.rule('double', 10); blk(`รวม ${r.all.bills} บิล`, r.all);
+  p.rule('dash', 10); p.text('ลิ้นชักเงินสด', {sz: 26, bold: true, lh: 1.4});
+  p.row('เงินทอนตั้งต้น', num(sh.openCash), {sz: 22}); p.row('+ ขายเงินสด', num(r.all.cash), {sz: 22});
+  p.row('= ควรมี', num(sh.expected), {sz: 24, bold: true}); p.row('นับได้', num(sh.counted), {sz: 24, bold: true});
+  const d = sh.counted - sh.expected;
+  p.row(Math.abs(d) < 0.5 ? 'ผลต่าง' : d > 0 ? 'เกิน' : 'ขาด', Math.abs(d) < 0.5 ? 'ตรง' : num(Math.abs(d)), {sz: 26, bold: true});
+  p.row('นำส่ง', num(sh.takeOut), {sz: 22}); p.row('เหลือทอนกะหน้า', num(sh.keep), {sz: 22});
+  if (sh.note) { p.space(4); p.text('หมายเหตุ: ' + sh.note, {sz: 22, lh: 1.4}); }
+  p.space(40); p.text('ผู้ปิดกะ ............................', {sz: 22}); p.space(30);
+  return p.done();
+}
+async function printShift(sh) {
+  const c = await drawShift(sh), mode = CFG.print.mode;
+  try {
+    if (mode === 'usb') await Printer.usb('bill', toEscpos(c, {cut: true, feed: 3}));
+    else if (mode === 'rawbt') Printer.rawbt(toEscpos(c, {cut: true, feed: 3}));
+  } catch (e) { toast('พิมพ์สรุปกะไม่สำเร็จ: ' + e.message, 4000); }
+}
+async function boShifts() {
+  const hist = (await DB.get('shifts')) || [];
+  const cur = SHIFT ? `<div class="listrow"><div class="t"><b>กะที่เปิดอยู่</b> · เปิด ${dth(SHIFT.openTs)} ${tm(SHIFT.openTs)} โดย ${esc(SHIFT.openBy)} · เงินทอนตั้งต้น ${nf0(SHIFT.openCash)}</div><button class="primary" data-act="closeshift">ปิดกะ</button></div>`
+    : `<div class="listrow"><div class="t">ตอนนี้ไม่มีกะที่เปิดอยู่</div><button class="primary" data-act="openshift">เปิดกะ</button></div>`;
+  return `${cur}<h3>ประวัติปิดกะ</h3>${hist.map((h, i) => { const d = h.counted - h.expected; return `<div class="listrow"><div class="t"><b>${dth(h.openTs)}</b> ${tm(h.openTs)}–${tm(h.closeTs)} · ${esc(h.openBy)}${h.closeBy !== h.openBy ? ' → ' + esc(h.closeBy) : ''}
+      <div class="small">ยอดขาย ${nf0(h.sum.all.total)} · เงินสด ${nf0(h.sum.all.cash)} · โอน ${nf0(h.sum.all.transfer)} · ลิ้นชัก ควรมี ${nf0(h.expected)} นับได้ ${nf0(h.counted)} <b style="color:${Math.abs(d) < 0.5 ? '#1F6B45' : d > 0 ? '#8A4B00' : 'var(--danger)'}">${Math.abs(d) < 0.5 ? 'ตรง' : d > 0 ? 'เกิน ' + nf0(d) : 'ขาด ' + nf0(-d)}</b>${h.note ? ' · ' + esc(h.note) : ''}</div></div>
+      <button data-act="shiftshare" data-id="${i}">ส่ง LINE</button><button data-act="shiftprint" data-id="${i}">พิมพ์</button></div>`; }).join('') || '<div class="empty">ยังไม่มีประวัติปิดกะ</div>'}`;
+}
+
 /* ========== boot ========== */
 function migrate() {
   for (const k of Object.keys(DEFAULT_CFG)) if (CFG[k] === undefined) CFG[k] = clone(DEFAULT_CFG[k]);
@@ -1157,6 +1313,7 @@ function migrate() {
   if (!CFG) CFG = clone(DEFAULT_CFG);
   migrate(); await saveCfg();
   Q = await DB.get('queue');
+  SHIFT = await DB.get('shift');
   S.channel = CFG.channels[0].id;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
