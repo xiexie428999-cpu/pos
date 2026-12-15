@@ -1311,6 +1311,11 @@ function migrate() {
     CFG.items.forEach(i => { if (i.group !== 'เบเกอรี่' && !i.opts.includes('ice')) i.opts.push('ice'); });
     CFG.v = 5;
   }
+  if (CFG.v < 6) { // ราคาใหม่จากตารางแก้ราคา 15 ธ.ค. 69
+    const P = {"m0": {"price": 60, "priceD": 85}, "m1": {"price": 55, "priceD": 60}, "m2": {"price": 75, "priceD": 100}, "m3": {"price": 75, "priceD": 100}, "m4": {"price": 75, "priceD": 100}, "m5": {"price": 75, "priceD": 100}, "m6": {"price": 75, "priceD": 100}, "m7": {"price": 75, "priceD": 100}, "m8": {"price": 70, "priceD": 95}, "m9": {"price": 70, "priceD": 100}, "m10": {"price": 70, "priceD": 90}, "m11": {"price": 75, "priceD": 100}, "m12": {"price": 75, "priceD": 104}, "m23": {"price": 65}, "m25": {"price": 65}, "m36": {"priceD": 100}};
+    CFG.items.forEach(i => { if (P[i.id]) Object.assign(i, P[i.id]); });
+    CFG.v = 6;
+  }
 }
 (async () => {
   idbOK = await DB.open();
