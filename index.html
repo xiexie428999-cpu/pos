@@ -1306,6 +1306,11 @@ function migrate() {
   }
   if (CFG.v < 3) { const d = clone(DEFAULT_CFG); CFG.items = d.items; CFG.groups = d.groups; CFG.v = 3; }
   if (CFG.v < 4) { CFG.items = CFG.items.filter(i => i.group !== 'SET'); Object.keys(CFG.groups).forEach(b => CFG.groups[b] = CFG.groups[b].filter(g => g !== 'SET')); CFG.v = 4; }
+  if (CFG.v < 5) {
+    if (!CFG.optionGroups.some(g => g.id === 'ice')) CFG.optionGroups.push({id: 'ice', name: 'แยกน้ำแข็ง', brands: CFG.brands.map(b => b.id), multi: true, required: false, choices: [{n: 'แยกน้ำแข็ง', p: 5}], def: []});
+    CFG.items.forEach(i => { if (i.group !== 'เบเกอรี่' && !i.opts.includes('ice')) i.opts.push('ice'); });
+    CFG.v = 5;
+  }
 }
 (async () => {
   idbOK = await DB.open();
